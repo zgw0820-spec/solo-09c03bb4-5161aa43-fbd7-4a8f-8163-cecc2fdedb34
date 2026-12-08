@@ -1,0 +1,428 @@
+{
+  "finished_at": "2026-12-08T20:45:41.219Z",
+  "round": "post-restart",
+  "passed": 12,
+  "total": 12,
+  "checks": [
+    {
+      "name": "强制重启后采集器健康",
+      "ok": true,
+      "detail": "http=200 pid_before=355 pid_after=431（容器内 PID 恒为 1 属正常；本机直跑应不同）"
+    },
+    {
+      "name": "重启后续报 WB-VERIFY-GAP-20261208-204538-6234 拿回原号 R20261208-000010",
+      "ok": true,
+      "detail": "http=200 resp=R20261208-000010"
+    },
+    {
+      "name": "重启后 WB-VERIFY-GAP-20261208-204538-6234 仍只 1 条回执/1 条签发日志",
+      "ok": true,
+      "detail": "receipt_rows=1 events=1"
+    },
+    {
+      "name": "重启后续报 WB-VERIFY-CC-20261208-204538-1398 拿回原号 R20261208-000011",
+      "ok": true,
+      "detail": "http=200 resp=R20261208-000011"
+    },
+    {
+      "name": "重启后 WB-VERIFY-CC-20261208-204538-1398 仍只 1 条回执/1 条签发日志",
+      "ok": true,
+      "detail": "receipt_rows=1 events=1"
+    },
+    {
+      "name": "重启后续报 WB-VERIFY-SRVCC-20261208-204538-5406 拿回原号 R20261208-000012",
+      "ok": true,
+      "detail": "http=200 resp=R20261208-000012"
+    },
+    {
+      "name": "重启后 WB-VERIFY-SRVCC-20261208-204538-5406 仍只 1 条回执/1 条签发日志",
+      "ok": true,
+      "detail": "receipt_rows=1 events=1"
+    },
+    {
+      "name": "重启后续报 WB-LEGACY-UNDELIVERED-01 拿回原号 R20261208-000009",
+      "ok": true,
+      "detail": "http=200 resp=R20261208-000009"
+    },
+    {
+      "name": "重启后 WB-LEGACY-UNDELIVERED-01 仍只 1 条回执/1 条签发日志",
+      "ok": true,
+      "detail": "receipt_rows=1 events=1"
+    },
+    {
+      "name": "重启后 24 路并发同单仍唯一",
+      "ok": true,
+      "detail": "resp=['R20261208-000013'] db=R20261208-000013 issued_now=1"
+    },
+    {
+      "name": "重启后并发单库内 1 行回执 + 1 条签发日志",
+      "ok": true,
+      "detail": "{\"ticket_rows\": 1, \"receipt_rows\": 1, \"issuance_events\": 1}"
+    },
+    {
+      "name": "重启后全新单首次报送仍拿到未占用号码（无 500）",
+      "ok": true,
+      "detail": "http=200 resp=R20261208-000014 db=R20261208-000014"
+    }
+  ],
+  "started_at": "2026-12-08T20:45:41.141Z",
+  "base_url": "http://127.0.0.1:8000",
+  "pid_after_restart": 431,
+  "pid_before": 355,
+  "post_restart_replays": [
+    {
+      "ticket": "WB-VERIFY-GAP-20261208-204538-6234",
+      "expected": "R20261208-000010",
+      "http": 200,
+      "resp": "R20261208-000010",
+      "counts": {
+        "ticket_rows": 1,
+        "receipt_rows": 1,
+        "issuance_events": 1,
+        "all_receipt_numbers": [
+          "R20261208-000001",
+          "R20261208-000002",
+          "R20261208-000003",
+          "R20261208-000005",
+          "R20261208-000007",
+          "R20261208-000009",
+          "R20261208-000010",
+          "R20261208-000011",
+          "R20261208-000012"
+        ]
+      }
+    },
+    {
+      "ticket": "WB-VERIFY-CC-20261208-204538-1398",
+      "expected": "R20261208-000011",
+      "http": 200,
+      "resp": "R20261208-000011",
+      "counts": {
+        "ticket_rows": 1,
+        "receipt_rows": 1,
+        "issuance_events": 1,
+        "all_receipt_numbers": [
+          "R20261208-000001",
+          "R20261208-000002",
+          "R20261208-000003",
+          "R20261208-000005",
+          "R20261208-000007",
+          "R20261208-000009",
+          "R20261208-000010",
+          "R20261208-000011",
+          "R20261208-000012"
+        ]
+      }
+    },
+    {
+      "ticket": "WB-VERIFY-SRVCC-20261208-204538-5406",
+      "expected": "R20261208-000012",
+      "http": 200,
+      "resp": "R20261208-000012",
+      "counts": {
+        "ticket_rows": 1,
+        "receipt_rows": 1,
+        "issuance_events": 1,
+        "all_receipt_numbers": [
+          "R20261208-000001",
+          "R20261208-000002",
+          "R20261208-000003",
+          "R20261208-000005",
+          "R20261208-000007",
+          "R20261208-000009",
+          "R20261208-000010",
+          "R20261208-000011",
+          "R20261208-000012"
+        ]
+      }
+    },
+    {
+      "ticket": "WB-LEGACY-UNDELIVERED-01",
+      "expected": "R20261208-000009",
+      "http": 200,
+      "resp": "R20261208-000009",
+      "counts": {
+        "ticket_rows": 1,
+        "receipt_rows": 1,
+        "issuance_events": 1,
+        "all_receipt_numbers": [
+          "R20261208-000001",
+          "R20261208-000002",
+          "R20261208-000003",
+          "R20261208-000005",
+          "R20261208-000007",
+          "R20261208-000009",
+          "R20261208-000010",
+          "R20261208-000011",
+          "R20261208-000012"
+        ]
+      }
+    }
+  ],
+  "post_restart_concurrent": {
+    "ticket_no": "WB-VERIFY-POSTCC-20261208-204541-3024",
+    "count": 24,
+    "wall_ms": 32.7,
+    "responses": [
+      {
+        "idx": 0,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 25.3
+      },
+      {
+        "idx": 1,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": false,
+        "issued_now": true,
+        "error": null,
+        "latency_ms": 19.1
+      },
+      {
+        "idx": 2,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 24.2
+      },
+      {
+        "idx": 3,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 25.1
+      },
+      {
+        "idx": 4,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 25.5
+      },
+      {
+        "idx": 5,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 26.2
+      },
+      {
+        "idx": 6,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 21.8
+      },
+      {
+        "idx": 7,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 25.2
+      },
+      {
+        "idx": 8,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 21.6
+      },
+      {
+        "idx": 9,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 24.4
+      },
+      {
+        "idx": 10,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 18.3
+      },
+      {
+        "idx": 11,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 22.7
+      },
+      {
+        "idx": 12,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 23.9
+      },
+      {
+        "idx": 13,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 25.7
+      },
+      {
+        "idx": 14,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 20.4
+      },
+      {
+        "idx": 15,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 24.3
+      },
+      {
+        "idx": 16,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 25.2
+      },
+      {
+        "idx": 17,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 18.6
+      },
+      {
+        "idx": 18,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 27.6
+      },
+      {
+        "idx": 19,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 22.8
+      },
+      {
+        "idx": 20,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 23.6
+      },
+      {
+        "idx": 21,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 24.9
+      },
+      {
+        "idx": 22,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 24.8
+      },
+      {
+        "idx": 23,
+        "status": 200,
+        "receipt_no": "R20261208-000013",
+        "duplicate": true,
+        "issued_now": false,
+        "error": null,
+        "latency_ms": 21.2
+      }
+    ],
+    "distinct_receipts": [
+      "R20261208-000013"
+    ],
+    "issued_now_count": 1,
+    "http_200_count": 24,
+    "db_counts": {
+      "ticket_rows": 1,
+      "receipt_rows": 1,
+      "issuance_events": 1,
+      "all_receipt_numbers": [
+        "R20261208-000001",
+        "R20261208-000002",
+        "R20261208-000003",
+        "R20261208-000005",
+        "R20261208-000007",
+        "R20261208-000009",
+        "R20261208-000010",
+        "R20261208-000011",
+        "R20261208-000012",
+        "R20261208-000013"
+      ]
+    },
+    "db_receipt": {
+      "receipt_no": "R20261208-000013",
+      "ticket_no": "WB-VERIFY-POSTCC-20261208-204541-3024",
+      "weight_kg": 24000.0,
+      "pid": 431,
+      "accepted_ms": 1796762741166,
+      "receipt_ms": 1796762741168,
+      "wait_ms": 2,
+      "duplicate": 0
+    }
+  },
+  "sequence_after_post_restart": {
+    "receipt_count": 11,
+    "max_seq": 14,
+    "next_seq": 15,
+    "gaps": [
+      4,
+      6,
+      8
+    ],
+    "receipt_format": "R{UTCYYYYMMDD}-{seq:06d}"
+  }
+}

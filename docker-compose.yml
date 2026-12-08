@@ -23,6 +23,7 @@ services:
     environment:
       DATA_DIR: /data
       SCALE_CONTROL_URL: http://scale:8081
+      COLLECTOR_SELF_URL: http://127.0.0.1:8000   # 网页“同单并发”面板在容器内走真实 loopback HTTP 齐发
       DEBUG_PIPE_SIZE: "4096"          # 调试管道容量压到最小页大小，便于快速写满
       SCALE_RATE_HINT: "6"
     volumes:

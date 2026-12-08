@@ -110,6 +110,27 @@
     <div class="card"><div class="label">地磅最近事件</div><div class="value small" id="cScale">—</div><div class="hint" id="cScaleHint">scale-events.jsonl</div></div>
   </section>
 
+  <!-- 同单并发幂等核验（本次修复主入口） -->
+  <section class="panel" style="margin-top:14px;border-color:rgba(79,140,255,.45)">
+    <h2>🔁 同一张单并发报送 · 回执号唯一性核验 <span class="tag">修复 /api/tickets：并发齐发同单号 → 所有响应与库中回执号一致；签发日志只记一次；跳号旧库续号不撞号</span></h2>
+    <div class="btnrow" style="align-items:center">
+      <label class="muted" style="font-size:12.5px">过磅单号</label>
+      <input id="ccTicket" type="text" placeholder="留空 = 自动生成 CC日期-时间戳"
+             style="background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;font-family:var(--mono);min-width:280px;flex:1">
+      <label class="muted" style="font-size:12.5px">并发路数</label>
+      <select id="ccCount"><option>8</option><option selected>16</option><option>24</option><option>32</option></select>
+      <label class="muted" style="font-size:12.5px">重量 kg</label>
+      <input id="ccWeight" type="number" value="24000" min="1" step="0.1"
+             style="background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;font-family:var(--mono);width:120px">
+      <button class="primary" id="btnConcurrent">🚀 并发报送同一张单（Barrier 齐发）</button>
+      <button id="btnCcClear">清空结果</button>
+    </div>
+    <div class="btnstatus" id="ccStatus">就绪：点击后由采集器服务端开 N 个线程，经真实 HTTP 同时 POST 同一张单，再对照 SQLite 中的唯一回执与签发日志条数。</div>
+    <div id="ccResult"></div>
+    <div id="legacyBox" style="margin-top:12px"></div>
+    <div class="footer-note" id="seqLine" style="margin-top:10px">回执序号对账：加载中…</div>
+  </section>
+
   <div class="grid cols" style="margin-top:14px">
     <div>
       <!-- 演练控制 -->
@@ -452,7 +473,134 @@ async function refreshAll() {
     const cmp = await api('GET', '/api/drill/comparison'); renderComparison(cmp);
   } catch (e) {}
   refreshEvidence();
+  refreshSeq();
 }
+
+// ---------------- 同单并发幂等核验 ----------------
+function renderConcurrent(r) {
+  const f = r.fanout || {};
+  const v = r.verdict || {};
+  const db = r.db || {};
+  const rec = db.receipt || {};
+  const verdictChips = [
+    ['all_http_200', '全部 HTTP 200'],
+    ['responses_share_one_receipt', '响应回执号唯一'],
+    ['response_matches_db', '响应号 == 库中回执号'],
+    ['single_ticket_row', 'tickets 仅 1 行'],
+    ['single_receipt_row', 'receipts 仅 1 行'],
+    ['issuance_log_once', '签发日志仅 1 条'],
+  ].map(([k, label]) => `<span class="badge" style="padding:5px 10px">${v[k] ? '<span class="dot ok"></span>' : '<span class="dot bad"></span>'} ${label}</span>`).join('');
+
+  const rows = (f.responses || []).slice().sort((a, b) => a.idx - b.idx).map(x => {
+    const match = x.receipt_no && rec.receipt_no && x.receipt_no === rec.receipt_no;
+    return `<tr>
+      <td class="mono">#${x.idx}</td>
+      <td>${x.status === 200 ? '<span class="pill ok">200</span>' : `<span class="pill bad">${x.status}</span>`}</td>
+      <td class="mono" style="color:${match ? 'var(--ok)' : 'var(--bad)'};font-weight:700">${esc(x.receipt_no || '—')}</td>
+      <td>${x.issued_now ? '<span class="pill warn">首次签发</span>' : (x.duplicate ? '<span class="pill info">幂等返回</span>' : '—')}</td>
+      <td class="mono">${fmtMs(x.latency_ms)}</td>
+      <td>${match ? '<span class="pill ok">与库一致</span>' : (x.error ? `<span class="pill bad">${esc(String(x.error).slice(0,60))}</span>` : '<span class="pill bad">不一致</span>')}</td>
+    </tr>`;
+  }).join('');
+
+  $('ccResult').innerHTML = `
+    <div class="snap ${v.all_pass ? 'after' : 'before'}" style="margin-top:12px">
+      <h3>核验结果：${esc(r.ticket_no)} ${v.all_pass ? pill(true, '全部通过 ✅', '存在不一致 ❌') : ''}</h3>
+      <div class="btnrow" style="margin:6px 0 10px">${verdictChips}</div>
+      <div class="kv" style="margin-bottom:10px">
+        <span class="k">齐发/完成</span><span class="mono">${f.requested} 路 / ${f.completed} 完成 ｜ 屏障齐发墙钟 ${fmtMs(f.wall_ms)} ｜ 状态计数 ${esc(JSON.stringify(f.status_counts))}</span>
+        <span class="k">响应回执号集合</span><span class="mono" style="color:var(--accent);font-weight:700">${esc((f.distinct_response_receipts || []).join(', ') || '—')}（去重 ${f.distinct_response_count} 个）</span>
+        <span class="k">库中唯一回执</span><span class="mono" style="color:var(--ok);font-weight:700">${esc(rec.receipt_no || '—')} ← ${esc(rec.ticket_no || r.ticket_no)} · ${rec.weight_kg ?? '—'}kg · 原等待 ${rec.wait_ms ?? '—'}ms · pid ${rec.pid ?? '—'}</span>
+        <span class="k">库内行数/日志</span><span class="mono">tickets=${db.ticket_rows} ｜ receipts=${db.receipt ? 1 : 0} ｜ receipt_issued 日志=${db.receipt_issued_log_count}（必须为 1）</span>
+        <span class="k">序号高水位</span><span class="mono">max=${(db.sequence||{}).max_seq} 下一序号=${(db.sequence||{}).next_seq} 缺口=[${((db.sequence||{}).gaps||[]).join(',')}]</span>
+      </div>
+      <div class="scroll" style="max-height:260px">
+        <table><thead><tr><th>请求#</th><th>HTTP</th><th>响应回执号</th><th>签发语义</th><th>耗时</th><th>对照</th></tr></thead>
+        <tbody>${rows}</tbody></table>
+      </div>
+    </div>`;
+}
+
+$('btnConcurrent').onclick = async () => {
+  const btn = $('btnConcurrent');
+  btn.disabled = true;
+  $('ccStatus').style.color = '';
+  $('ccStatus').textContent = '正在 N 路 Barrier 齐发同一张单（真实 HTTP 经过 uvicorn 线程池与 SQLite 锁）…';
+  try {
+    const ticket = $('ccTicket').value.trim();
+    const count = parseInt($('ccCount').value, 10);
+    const weight = parseFloat($('ccWeight').value) || 24000;
+    const r = await api('POST', '/api/drill/concurrent-same-ticket',
+      { ticket_no: ticket || null, count, weight_kg: weight });
+    renderConcurrent(r);
+    const v = r.verdict || {};
+    $('ccStatus').textContent = v.all_pass
+      ? `完成 ✅ ${r.fanout.completed} 路响应全部指向库中唯一回执 ${r.db.receipt && r.db.receipt.receipt_no}；签发日志 ${r.db.receipt_issued_log_count} 条。`
+      : '核验发现不一致 ❌，请看下方红色徽章与表格。';
+    $('ccStatus').style.color = v.all_pass ? 'var(--ok)' : 'var(--bad)';
+  } catch (e) {
+    $('ccStatus').textContent = '并发核验请求失败：' + e.message;
+    $('ccStatus').style.color = 'var(--bad)';
+  } finally {
+    btn.disabled = false;
+    refreshSeq();
+  }
+};
+$('btnCcClear').onclick = () => { $('ccResult').innerHTML = ''; $('ccStatus').textContent = '已清空。'; $('ccStatus').style.color = ''; };
+
+async function refreshSeq() {
+  try {
+    const q = await api('GET', '/api/receipts/sequence');
+    const gaps = (q.gaps || []).length ? q.gaps.join(',') : '无';
+    $('seqLine').innerHTML = `回执序号对账（${esc(q.receipt_format || 'R{day}-{seq:06d}')}）：库内回执 <b>${q.receipt_count}</b> 条 ｜ 最大后缀 <b>${q.max_seq}</b> ｜ 下一号 <b>${q.next_seq}</b> ｜ 历史跳号缺口：<b style="color:${(q.gaps||[]).length ? 'var(--warn)' : 'var(--ok)'}">${esc(gaps)}</b>。`;
+  } catch (e) { /* 页面离线时不打扰 */ }
+}
+
+async function loadLegacy() {
+  try {
+    const m = await api('GET', '/api/drill/legacy-manifest');
+    if (!m.available || !m.manifest) { $('legacyBox').innerHTML = ''; return; }
+    const L = m.manifest;
+    const seq = L.sequence || {};
+    const u = L.undelivered || {};
+    const seeded = (L.seeded_receipts || []).map(r =>
+      `<div class="mono">${esc(r.receipt_no)} ← ${esc(r.ticket_no)} <span class="muted">(后缀 ${r.seq})</span></div>`).join('');
+    $('legacyBox').innerHTML = `<div class="snap before">
+      <h3>🧰 跳号旧库样例（scripts/seed_legacy_db.py 生成，数据卷 ./data）</h3>
+      <div class="twocol" style="grid-template-columns:1fr 1fr;gap:14px">
+        <div>
+          <div class="label muted" style="font-size:11.5px;margin-bottom:6px">旧库已有回执（后缀集合 ${esc(JSON.stringify(seq.seq_suffixes))}，缺口 ${esc(JSON.stringify(seq.gaps))}）</div>
+          <div class="numlist" style="max-height:150px">${seeded}</div>
+          <div class="footer-note" style="margin-top:6px">旧代码按 COUNT(*)=${seq.receipt_count} 初始化序号 → 下一号 7 撞已有 <b>R${esc(L.day_prefix)}-000007</b> → 新单 500；修复后按最大后缀 ${seq.max_seq} → 首新单 <b style="color:var(--ok)">${esc(seq.fixed_code_first_new_receipt || ('R'+L.day_prefix+'-'+String(seq.max_seq+1).padStart(6,'0')))}</b>。</div>
+        </div>
+        <div>
+          <div class="kv">
+            <span class="k">已入库未送达单</span><span class="mono">${esc(u.ticket_no)}</span>
+            <span class="k">原回执号（对账基准）</span><span class="mono" style="color:var(--warn);font-weight:700">${esc(u.receipt_no)}</span>
+            <span class="k">重量</span><span class="mono">${esc(u.weight_kg)} kg</span>
+          </div>
+          <div class="btnrow" style="margin-top:10px">
+            <button class="warn" id="btnLegacyReplay">↩️ 重报该旧单（重启后也可点）</button>
+          </div>
+          <div class="btnstatus" id="legacyStatus"></div>
+        </div>
+      </div></div>`;
+    $('btnLegacyReplay').onclick = async () => {
+      const btn = $('btnLegacyReplay'); btn.disabled = true;
+      const st = $('legacyStatus'); st.style.color = ''; st.textContent = '正在原样重报旧单…';
+      try {
+        const r = await api('POST', '/api/tickets', { ticket_no: u.ticket_no, weight_kg: u.weight_kg });
+        const ok = r.receipt_no === u.receipt_no;
+        st.textContent = `响应回执 ${r.receipt_no}（duplicate=${r.duplicate}，report_count=${r.report_count}）；期望原号 ${u.receipt_no} → ${ok ? '一致 ✅' : '不一致 ❌'}`;
+        st.style.color = ok ? 'var(--ok)' : 'var(--bad)';
+        refreshAll();
+      } catch (e) {
+        st.textContent = '重报失败：' + e.message; st.style.color = 'var(--bad)';
+      } finally { btn.disabled = false; }
+    };
+  } catch (e) { /* 无样例清单时不显示 */ }
+}
+loadLegacy();
 
 refreshAll();
 setInterval(refreshAll, 1000);

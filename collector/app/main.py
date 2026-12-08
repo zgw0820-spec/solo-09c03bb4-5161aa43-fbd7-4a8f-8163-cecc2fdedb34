@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import config, trace as trace_mod
+from .concurrency import fan_out_same_ticket
 from .debug_pipe import DebugPipeManager
 from .drill import DrillSession
 from .storage import Storage, iso_ms, now_ms
@@ -53,19 +54,64 @@ class ReplayReq(BaseModel):
     ticket_no: str | None = None
 
 
+class ConcurrentSameReq(BaseModel):
+    ticket_no: str | None = Field(default=None, max_length=80)
+    count: int = Field(default=16, ge=2, le=64)
+    weight_kg: float = Field(default=24000.0, gt=0, lt=1_000_000)
+    vehicle: str | None = None
+
+
 # ---------------- 核心受理路径 ----------------
+def _ticket_response(
+    t: TicketIn,
+    archived: dict[str, Any],
+    receipt: dict[str, Any],
+    created: bool,
+    pid: int,
+    debug_error: str | None,
+) -> dict[str, Any]:
+    """统一构造受理响应。
+
+    关键：回执号一律取自**库中那条唯一回执行** ``receipt["receipt_no"]``，
+    绝不使用请求方临时分配/尝试插入的号——并发落败或 INSERT 被唯一约束
+    拒绝时，调用方拿到的仍是库里的原号。
+    """
+    return {
+        "receipt_no": receipt["receipt_no"],
+        "ticket_no": t.ticket_no,
+        "weight_kg": receipt["weight_kg"],
+        "vehicle": t.vehicle,
+        "pid": pid,
+        "archived": True,
+        "duplicate": not created,
+        "idempotent_replay": not created,
+        "issued_now": created,
+        "report_count": archived["report_count"],
+        "accepted_at_iso": iso_ms(receipt["accepted_ms"]),
+        "receipt_at_iso": iso_ms(receipt["receipt_ms"]),
+        "wait_ms": receipt["wait_ms"],
+        "debug_error": debug_error,
+    }
+
+
 def ingest_ticket(t: TicketIn) -> dict[str, Any]:
     """受理一张过磅单。顺序是本故障复现/修复的关键：
 
-    1) 先归档（主键幂等：重报不新增归档行）；
-    2) 再向本地调试管道同步写一行调试记录 —— 管道满且读端暂停时阻塞在这里；
+    1) 先归档（主键幂等：重报不新增归档行，report_count+1）；
+    2) 再向本地调试管道同步写一行调试记录 —— 管道满且读端暂停时阻塞在这里
+       （卡单演练的阻塞点，保持不变）；
     3) 调试写失败（停用后读端关闭 -> EPIPE）只记录、不影响回执；
-    4) 最后生成并落库回执，返回给地磅。
+    4) 最后由 Storage.get_or_create_receipt() 在同一把锁/事务里原子
+       “查已有回执 -> 分配未占用序号 -> 插入”：
+       - 同一张单的并发报送只有一个请求 created=True，签发日志只写一次；
+       - 其余并发请求、顺序重报、重启后续报都返回库里唯一的原回执；
+       - 跳号旧库按回执号最大后缀续号，新单首次报送也拿到未占用号码。
     """
     pid = os.getpid()
+    # 受理起点在归档/调试管之前：wait_ms 因此包含调试管道阻塞时长，
+    # 卡单演练用它量化“单已归档、回执被拖住”的真实等待。
     accepted_ms = now_ms()
 
-    existing_receipt = storage.get_receipt(t.ticket_no)
     archived = storage.archive_ticket(t.ticket_no, t.weight_kg, t.vehicle)
 
     debug_error: str | None = None
@@ -80,54 +126,21 @@ def ingest_ticket(t: TicketIn) -> dict[str, Any]:
         debug_error = str(exc)
         storage.log_event("debug_write_swallowed", f"ticket={t.ticket_no} err={exc}")
 
-    if existing_receipt is not None:
-        # 重报一张已完成的原单：幂等返回原回执，归档仍只有一条
-        r = existing_receipt
-        return {
-            "receipt_no": r["receipt_no"],
-            "ticket_no": t.ticket_no,
-            "weight_kg": r["weight_kg"],
-            "vehicle": t.vehicle,
-            "pid": pid,
-            "archived": True,
-            "duplicate": True,
-            "idempotent_replay": True,
-            "report_count": archived["report_count"],
-            "accepted_at_iso": iso_ms(r["accepted_ms"]),
-            "receipt_at_iso": iso_ms(r["receipt_ms"]),
-            "wait_ms": r["wait_ms"],
-            "debug_error": debug_error,
-        }
-
-    receipt_no = storage.next_receipt_no()
-    receipt_ms = now_ms()
-    r = storage.insert_receipt(
-        receipt_no=receipt_no,
+    receipt, created = storage.get_or_create_receipt(
         ticket_no=t.ticket_no,
         weight_kg=t.weight_kg,
         pid=pid,
         accepted_ms=accepted_ms,
-        receipt_ms=receipt_ms,
     )
-    storage.log_event(
-        "receipt_issued",
-        f"receipt={receipt_no} ticket={t.ticket_no} weight={t.weight_kg} wait={r['wait_ms']}ms",
-    )
-    return {
-        "receipt_no": receipt_no,
-        "ticket_no": t.ticket_no,
-        "weight_kg": t.weight_kg,
-        "vehicle": t.vehicle,
-        "pid": pid,
-        "archived": True,
-        "duplicate": False,
-        "idempotent_replay": False,
-        "report_count": archived["report_count"],
-        "accepted_at_iso": iso_ms(accepted_ms),
-        "receipt_at_iso": iso_ms(receipt_ms),
-        "wait_ms": r["wait_ms"],
-        "debug_error": debug_error,
-    }
+    if created:
+        # 签发日志（drill_events.receipt_issued）每张单只记一次：
+        # 并发竞争中的落败方 created=False，不会再写幻影签发记录。
+        storage.log_event(
+            "receipt_issued",
+            f"receipt={receipt['receipt_no']} ticket={t.ticket_no} "
+            f"weight={t.weight_kg} wait={receipt['wait_ms']}ms",
+        )
+    return _ticket_response(t, archived, receipt, created, pid, debug_error)
 
 
 @app.post("/api/tickets")
@@ -178,6 +191,24 @@ async def status() -> dict[str, Any]:
 @app.get("/api/receipts")
 async def get_receipts(limit: int = 30) -> dict[str, Any]:
     return {"receipts": storage.recent_receipts(min(limit, 200))}
+
+
+@app.get("/api/receipts/sequence")
+async def receipt_sequence() -> dict[str, Any]:
+    """回执序号对账：总数/最大后缀/下一序号/跳号缺口（旧库跳号修复的可观测面）。"""
+    return storage.receipt_sequence_info()
+
+
+@app.get("/api/drill/legacy-manifest")
+async def legacy_manifest() -> dict[str, Any]:
+    """读取 scripts/seed_legacy_db.py 写入数据卷的跳号旧库样例清单（不存在则 available=false）。"""
+    p = Path(config.DATA_DIR) / "legacy-sample-manifest.json"
+    if not p.exists():
+        return {"available": False}
+    try:
+        return {"available": True, "manifest": json.loads(p.read_text(encoding="utf-8"))}
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"available": False, "error": repr(exc)}
 
 
 @app.get("/api/tickets")
@@ -272,6 +303,59 @@ def drill_replay(req: ReplayReq) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": result["ok"], "replay": result}
+
+
+@app.post("/api/drill/concurrent-same-ticket")
+def drill_concurrent_same(req: ConcurrentSameReq) -> dict[str, Any]:
+    """网页“并发报同一张单”核验：服务端 N 路真实 HTTP 齐发 + 库内唯一回执对照。
+
+    返回每个响应的回执号、库中该行、tickets/receipts 行数与签发日志条数，
+    页面据此直接展示“响应回执号 == 库中回执号且全局唯一”。
+    """
+    ticket_no = (req.ticket_no or "").strip() or f"CC{time.strftime('%Y%m%d-%H%M%S')}-{now_ms() % 1000:03d}"
+    if not ticket_no:
+        raise HTTPException(status_code=400, detail="ticket_no 不能为空")
+
+    fan = fan_out_same_ticket(
+        base_url=config.COLLECTOR_SELF_URL,
+        ticket_no=ticket_no,
+        weight_kg=req.weight_kg,
+        count=req.count,
+        vehicle=req.vehicle,
+    )
+    # 给最后一个请求的事务提交留一点点余量（fan-out 内已等所有 HTTP 响应结束）
+    receipt = storage.get_receipt(ticket_no)
+    ticket_row = storage.get_ticket(ticket_no)
+    issuance_logs = storage.count_receipt_issued_for_ticket(ticket_no)
+    db_receipt_no = receipt["receipt_no"] if receipt else None
+    response_nos = fan["distinct_response_receipts"]
+    verdict = {
+        "all_http_200": fan["all_http_ok"],
+        "responses_share_one_receipt": fan["distinct_response_count"] == 1,
+        "response_matches_db": bool(db_receipt_no) and response_nos == [db_receipt_no],
+        "single_ticket_row": storage.count_ticket_rows(ticket_no) == 1,
+        "single_receipt_row": receipt is not None,
+        "issuance_log_once": issuance_logs == 1,
+    }
+    verdict["all_pass"] = all(verdict.values())
+    storage.log_event(
+        "concurrent_same_ticket_check",
+        f"ticket={ticket_no} count={fan['completed']} distinct_resp={fan['distinct_response_count']} "
+        f"db_receipt={db_receipt_no} issuance_logs={issuance_logs} pass={verdict['all_pass']}",
+    )
+    return {
+        "ok": verdict["all_pass"],
+        "ticket_no": ticket_no,
+        "fanout": fan,
+        "db": {
+            "ticket_rows": storage.count_ticket_rows(ticket_no),
+            "ticket": dict(ticket_row) if ticket_row else None,
+            "receipt": dict(receipt) if receipt else None,
+            "receipt_issued_log_count": issuance_logs,
+            "sequence": storage.receipt_sequence_info(),
+        },
+        "verdict": verdict,
+    }
 
 
 @app.post("/api/drill/strace")
